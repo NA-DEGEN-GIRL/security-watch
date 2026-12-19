@@ -2,7 +2,7 @@
 
 **English** · [한국어](README.ko.md)
 
-A small security monitor for a Windows PC and the Linux servers it manages over SSH.
+A small security monitor for a Windows PC and the Linux servers and Macs it manages over SSH.
 Double-click it and a dashboard window shows intrusion traces and risky exposure, live:
 RDP/SSH reachable from the internet, logins from public IPs, password-guessing, new
 accounts, keys, ports and autoruns.
@@ -121,6 +121,29 @@ for an item on this PC, without sending anything.
   files (`passwd`, `shadow`, `sudoers`, `sshd_config`, PAM), systemd units and their content,
   cron jobs, boot/login scripts (`/etc/profile.d`, `rc.local`, `ld.so.conf`...), SUID programs
 
+**Macs (via `ssh <alias>`, detected automatically)**
+
+Configured like a Linux server (`host <alias> lan`). After connecting, `uname` selects the
+macOS scripts (`src/probe_mac.sh`, `src/live_mac.sh`). No `sudo` is used: for an admin
+account the unified log, `netstat -anv` and `ps` already show other users' activity.
+- SSH failures and logins (`sshd` in the unified log), sudo password failures, Screen
+  Sharing (`screensharingd`) logins and failures, split by public/private source
+- Protections: firewall, FileVault, System Integrity Protection, Gatekeeper, XProtect
+  definition age, automatic security responses, auto-login, `DYLD_INSERT_LIBRARIES`, Screen
+  Sharing (5900) / Remote Management (3283) being on
+- Extra UID 0 accounts, programs running from `/private/tmp` or `/Users/Shared`, new
+  Mach-O/script files there
+- **Running processes (live):** the Linux rules plus a fake `osascript` password prompt
+  (info-stealer technique), disabling Gatekeeper, reading keychain passwords, stripping the
+  download quarantine flag, adding accounts from the command line, loading a launchd job from
+  a temp folder
+- **Outbound connections (live):** same first-seen-program and odd-port checks
+- Baseline: listening ports, login-capable users, admin group, `authorized_keys`
+  fingerprints, LaunchAgents/LaunchDaemons (with content), user configuration profiles,
+  `sudoers`, `sshd_config`, PAM, `/etc/hosts`, shell startup files (`/etc/zshrc`,
+  `~/.zshrc`...), cron, SUID programs outside SIP-protected paths
+- System-wide configuration profiles and login items (`sfltool`) need root and are not read.
+
 **What it is not.** It complements an antivirus, it does not replace one: there is no file
 scanning and no kernel driver. Processes are sampled every few seconds, so one that lives
 for less than that can be missed. Without administrator rights (Windows) or `sudo` (Linux)
@@ -138,6 +161,7 @@ only your own user's process details are visible.
    ```
    local
    host my-server lan      # Host alias from ~/.ssh/config, key-based login
+   host me@my-mac lan      # a Mac works the same way (macOS is detected)
    host my-vps public      # internet-facing: public brute force is only "info"
    ```
 4. Double-click `.private\security-watch.exe`. It opens one native window with its own icon
@@ -188,7 +212,7 @@ copied exe works anywhere.
 - All child processes (`ssh`, PowerShell) run in a kill-on-close job object, so nothing is
   left behind even if the program is killed.
 - The scripts only read logs and system state; see `src/probe_linux.sh`, `src/live_linux.sh`
-  (servers) and `src/probe_windows.ps1`, `src/live_windows.ps1` (this PC).
+  (Linux), `src/probe_mac.sh`, `src/live_mac.sh` (Mac) and `src/probe_windows.ps1`, `src/live_windows.ps1` (this PC).
 - The only outbound traffic of its own is the AI explanation: one HTTPS request to
   `api.anthropic.com`, after you clicked and saw what is sent. Names and paths taken from
   logs reach the local facts script only as base64 data, never as script text.

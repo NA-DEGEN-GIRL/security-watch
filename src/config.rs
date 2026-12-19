@@ -38,7 +38,7 @@ const DEFAULT_CONFIG: &str = "\
 # security-watch 설정 (이 폴더는 개인 정보가 들어가므로 git에 올리지 마세요)
 #
 # local                        이 PC(Windows) 검사
-# host <ssh 별칭> [lan|public]  원격 Linux 서버 검사
+# host <ssh 별칭> [lan|public]  원격 Linux 서버·Mac 검사 (macOS는 자동 판별)
 #   <ssh 별칭>: ~/.ssh/config 의 Host 이름. 키 인증으로 비밀번호 없이 접속돼야 합니다.
 #   lan    : 공유기 안쪽 서버(기본값). 공인 IP에서 들어온 흔적이 있으면 '위험'으로 표시합니다.
 #   public : 인터넷에 직접 열린 서버(VPS 등). 공인 IP의 무차별 대입 시도는 '정보'로만 집계합니다.

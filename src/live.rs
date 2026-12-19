@@ -20,6 +20,7 @@ use std::time::Duration;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FOLD: u64 = 600; // fold repeats from the same source within 10 minutes
 const LIVE_LINUX: &str = include_str!("live_linux.sh");
+const LIVE_MAC: &str = include_str!("live_mac.sh");
 const LIVE_WINDOWS: &str = include_str!("live_windows.ps1");
 pub const INTERVAL_SECS: u32 = 5;
 
@@ -71,7 +72,7 @@ fn run(app: Arc<App>, target: Target) {
                     "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
                     &name, "bash", "-s", "--", &INTERVAL_SECS.to_string(),
                 ]);
-                (c, Some(LIVE_LINUX.replace('\r', "").into_bytes()))
+                (c, Some(runner::unix_script(LIVE_MAC, LIVE_LINUX)))
             }
         };
         cmd.stdin(if stdin_data.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -288,8 +289,27 @@ fn linux_event(app: &App, host: &str, lan: bool, ts: u64, ident: &str, msg: &str
                 g.push_event(host, Level::Warn, format!("fail:{ip}"), format!("SSH 인증 실패 ← {ip}{who}"), false, ts, FOLD);
             }
         }
-    } else if ident.starts_with("sudo") && msg.contains("authentication failure") {
-        let user = kv(msg, "ruser=").filter(|u| !u.is_empty()).or_else(|| kv(msg, "logname=")).unwrap_or("?");
+    } else if ident.starts_with("screensharingd") && msg.contains("Authentication: ") {
+        // macOS: "Authentication: FAILED :: User Name: x :: Viewer Address: ip :: Type: DH"
+        let field = |name: &str| msg.split(" :: ").find_map(|p| p.trim().strip_prefix(name)).map(str::trim).unwrap_or("?");
+        let (user, ip) = (field("User Name: "), field("Viewer Address: "));
+        let public = !is_private_ip(ip);
+        if msg.contains("SUCCEEDED") {
+            g.bump(host, if public { "login_pub" } else { "login" });
+            let level = if public { if lan { Level::Alert } else { Level::Warn } } else { Level::Info };
+            g.push_event(host, level, format!("vnc:{user}:{ip}"), format!("화면 공유 로그인 {user} ← {ip}"), public, ts, FOLD);
+        } else if msg.contains("FAILED") {
+            g.bump(host, if public { "ssh_fail_pub" } else { "ssh_fail" });
+            let level = if public { Level::Alert } else { Level::Warn };
+            g.push_event(host, level, format!("vncfail:{ip}"), format!("화면 공유 로그인 실패 ← {ip} (계정: {user})"), public, ts, FOLD);
+        }
+    } else if ident.starts_with("sudo") && (msg.contains("authentication failure") || msg.contains("incorrect password attempt")) {
+        // Linux PAM: "... logname=x ruser=x ..."; macOS: "x : 1 incorrect password attempt ; TTY=..."
+        let user = kv(msg, "ruser=")
+            .filter(|u| !u.is_empty())
+            .or_else(|| kv(msg, "logname="))
+            .or_else(|| msg.split_once(" : ").map(|(u, _)| u.trim()))
+            .unwrap_or("?");
         g.bump(host, "sudo_fail");
         g.push_event(host, Level::Warn, format!("sudo:{user}"), format!("sudo 비밀번호 실패 ({user})"), false, ts, FOLD);
     } else if msg.contains("UFW BLOCK") {
@@ -395,6 +415,33 @@ mod tests {
         assert_eq!(h.counters.get("ssh_fail_pub"), Some(&1));
         assert_eq!(h.counters.get("fw_pub"), Some(&1));
         assert!(g.events.iter().any(|e| e.level == Level::Alert && e.text.contains("admin")));
+    }
+
+    #[test]
+    fn classifies_macos_log_lines() {
+        let a = app();
+        let mut f = feed(false);
+        // live_mac.sh: "EV - <host> <proc>[pid]: <message>" (time of arrival)
+        handle_line(&a, "h", &mut f, "EV - localhost sshd-session[5524]: Accepted publickey for me from 192.168.1.57 port 50302 ssh2: ED25519 SHA256:x");
+        handle_line(&a, "h", &mut f, "EV - localhost sshd-session[5600]: Invalid user baduser from 192.168.1.44 port 61112");
+        handle_line(&a, "h", &mut f, "EV - localhost sudo[77]:       me : 1 incorrect password attempt ; TTY=ttys000 ; PWD=/Users/me ; USER=root ; COMMAND=/bin/ls");
+        handle_line(&a, "h", &mut f, "EV - localhost sudo[78]:       me : a password is required ; PWD=/Users/me ; USER=root ; COMMAND=/usr/bin/true");
+        handle_line(&a, "h", &mut f, "EV - localhost screensharingd[9]: Authentication: FAILED :: User Name: me :: Viewer Address: 203.0.113.8 :: Type: DH");
+        handle_line(&a, "h", &mut f, "EV - localhost screensharingd[9]: Authentication: SUCCEEDED :: User Name: me :: Viewer Address: 192.168.1.9 :: Type: DH");
+        let g = a.lock();
+        let h = &g.hosts[0];
+        assert_eq!(h.counters.get("login"), Some(&2));
+        assert_eq!(h.counters.get("ssh_fail"), Some(&1));
+        assert_eq!(h.counters.get("sudo_fail"), Some(&1));
+        assert_eq!(h.counters.get("ssh_fail_pub"), Some(&1));
+        assert!(g.events.iter().any(|e| e.text.contains("sudo 비밀번호 실패 (me)")));
+        assert!(g.events.iter().any(|e| e.level == Level::Alert && e.text.contains("화면 공유 로그인 실패 ← 203.0.113.8")));
+    }
+
+    #[test]
+    fn unix_script_runs_the_macos_part_only_on_darwin() {
+        let s = String::from_utf8(runner::unix_script("echo mac\r\n", "echo linux\r\n")).unwrap();
+        assert_eq!(s, "if [ \"$(uname -s)\" = Darwin ]; then\necho mac\n\nexit 0\nfi\necho linux\n");
     }
 
     #[test]

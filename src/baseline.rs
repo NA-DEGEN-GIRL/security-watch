@@ -14,7 +14,7 @@ pub type Items = BTreeMap<(String, String), String>;
 /// instead of reporting everything they see as new.
 pub const CATEGORIES: &[&str] = &[
     "LISTEN", "MTIME", "USER", "FIREWALL", "RDP", "SSHD", "SHELLUSER", "UID0", "ADMIN", "AUTHKEY", "UNIT", "CRON", "CRONFILE",
-    "AUTORUN", "TASK", "SERVICE", "PERSIST", "HOSTS", "PROXY", "SUID", "FILEHASH", "UNITHASH",
+    "AUTORUN", "TASK", "SERVICE", "PERSIST", "HOSTS", "PROXY", "SUID", "FILEHASH", "UNITHASH", "LAUNCHD", "PROFILE",
 ];
 /// How many of them a file without a `# categories:` line was saved with.
 const ORIGINAL: usize = 16;
@@ -38,7 +38,7 @@ pub fn items(snap: &Snapshot) -> Items {
                     _ => (format!("{} {}:{} ({})", f[0], f[1], f[2], proc_name), String::new()),
                 }
             }
-            "MTIME" | "FILEHASH" if f.len() >= 2 => (f[0].to_string(), f[1].to_string()),
+            "MTIME" | "FILEHASH" | "LAUNCHD" if f.len() >= 2 => (f[0].to_string(), f[1].to_string()),
             "UNITHASH" if f.len() >= 3 => (format!("{} {}", f[0], f[1]), f[2].to_string()),
             "PERSIST" => match r.rest.split_once(" = ") {
                 Some((name, value)) => (name.to_string(), value.to_string()),
@@ -49,7 +49,7 @@ pub fn items(snap: &Snapshot) -> Items {
             "FIREWALL" if !f.is_empty() => (f[0].to_string(), f[1..].join(" ")),
             "RDP" | "SSHD" => (r.key.to_lowercase(), r.rest.clone()),
             "SHELLUSER" | "UID0" | "ADMIN" | "AUTHKEY" | "UNIT" | "CRON" | "CRONFILE" | "AUTORUN" | "TASK"
-            | "SERVICE" | "SUID" | "HOSTS" => (r.rest.clone(), String::new()),
+            | "SERVICE" | "SUID" | "HOSTS" | "PROFILE" => (r.rest.clone(), String::new()),
             _ => continue,
         };
         m.insert((r.key.clone(), key), value);

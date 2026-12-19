@@ -58,7 +58,16 @@ pub fn run(mut cmd: Command, stdin_data: Option<Vec<u8>>, timeout: Duration) -> 
 }
 
 const LINUX_PROBE: &str = include_str!("probe_linux.sh");
+const MAC_PROBE: &str = include_str!("probe_mac.sh");
 const WINDOWS_PROBE: &str = include_str!("probe_windows.ps1");
+
+/// One script for any Unix host: macOS runs `mac`, everything else `linux`. Bash reads
+/// a script from stdin as it goes, so the whole `if` block is parsed (and the macOS
+/// part skipped) before the Linux part is read; the Linux live script's re-exec under
+/// sudo still continues from where it is.
+pub fn unix_script(mac: &str, linux: &str) -> Vec<u8> {
+    format!("if [ \"$(uname -s)\" = Darwin ]; then\n{}\nexit 0\nfi\n{}", mac.replace('\r', ""), linux.replace('\r', "")).into_bytes()
+}
 
 /// Runs the read-only probe on a remote host through the user's own `ssh` config.
 pub fn probe_remote(host: &str, since: u64) -> Result<Output, String> {
@@ -71,8 +80,7 @@ pub fn probe_remote(host: &str, since: u64) -> Result<Output, String> {
         host,
         "bash", "-s", "--", &since.to_string(),
     ]);
-    let script = LINUX_PROBE.replace('\r', "").into_bytes();
-    run(cmd, Some(script), Duration::from_secs(120))
+    run(cmd, Some(unix_script(MAC_PROBE, LINUX_PROBE)), Duration::from_secs(120))
 }
 
 /// Windows PowerShell reading its script from stdin: no temp file, and no limit on the

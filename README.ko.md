@@ -2,7 +2,7 @@
 
 [English](README.md) · **한국어**
 
-Windows PC와, 이 PC에서 SSH로 관리하는 Linux 서버들을 지켜보는 작은 보안 모니터입니다.
+Windows PC와, 이 PC에서 SSH로 관리하는 Linux 서버·Mac들을 지켜보는 작은 보안 모니터입니다.
 더블클릭하면 대시보드 창이 열리고 침투 흔적과 위험한 노출을 실시간으로 보여줍니다.
 인터넷에 열린 RDP/SSH, 공인 IP에서 들어온 로그인, 비밀번호 대입 시도, 새로 생긴 계정·키·포트·자동실행 항목 등이 대상입니다.
 
@@ -66,6 +66,17 @@ Windows PC와, 이 PC에서 SSH로 관리하는 Linux 서버들을 지켜보는 
 - 핵심 패키지(`coreutils`, `openssh`, `sudo`, `bash`, `libc6`, PAM 등)의 설치 파일이 패키지 원본 체크섬과 다른지(`dpkg -V`)
 - 기준선: 열린 포트, 로그인 가능한 계정, `authorized_keys` 지문, 중요 파일(`passwd`, `shadow`, `sudoers`, `sshd_config`, PAM), systemd 유닛과 그 내용, cron 작업, 부팅/로그인 스크립트(`/etc/profile.d`, `rc.local`, `ld.so.conf` 등), SUID 프로그램
 
+**Mac (`ssh <별칭>`으로 접속, 자동 판별)**
+
+설정은 Linux 서버와 같이 `host <별칭> lan`입니다. 접속한 뒤 `uname`으로 macOS인지 확인해 macOS용 스크립트(`src/probe_mac.sh`, `src/live_mac.sh`)를 실행합니다. `sudo`는 쓰지 않습니다. 관리자(admin) 계정이면 통합 로그, `netstat -anv`, `ps`로 다른 사용자의 활동까지 보입니다.
+- SSH 실패·로그인 성공(통합 로그의 `sshd`), sudo 비밀번호 실패, 화면 공유(`screensharingd`) 로그인 성공·실패를 공인/내부 IP로 나눠 집계
+- 보호 기능: 방화벽, FileVault, 시스템 무결성 보호(SIP), Gatekeeper, XProtect 정의 날짜, 보안 응답 자동 설치, 자동 로그인, `DYLD_INSERT_LIBRARIES`, 켜져 있는 화면 공유(5900)·원격 관리(3283)
+- root 외 UID 0 계정, `/private/tmp`·`/Users/Shared`에서 실행 중인 프로그램과 새 실행 파일(Mach-O/스크립트)
+- **실행 중인 프로세스 (실시간):** Linux 규칙에 더해 비밀번호를 묻는 가짜 `osascript` 창(정보 탈취 악성코드 수법), Gatekeeper 끄기, 키체인 비밀번호 꺼내기, 다운로드 격리 표시 지우기, 명령줄로 계정 추가, 임시 폴더 항목을 launchd에 등록
+- **외부로 나가는 연결 (실시간):** Linux와 같은 '처음 보는 프로그램'·수상한 포트 점검
+- 기준선: 열린 포트, 로그인 가능한 계정, admin 그룹 구성원, `authorized_keys` 지문, LaunchAgents/LaunchDaemons(내용 포함), 구성 프로파일(사용자), `sudoers`·`sshd_config`·PAM, `/etc/hosts`, 셸 시작 파일(`/etc/zshrc`, `~/.zshrc` 등), cron, `/usr/local`·`/opt` 등의 SUID 프로그램
+- root 권한이 필요한 시스템 전체 구성 프로파일과 로그인 항목(`sfltool`)은 보지 않습니다.
+
 **한계.** 백신을 보완하는 도구이지 대체하지 않습니다. 파일 검사나 커널 드라이버가 없습니다. 프로세스는 몇 초 간격으로 확인하므로 그보다 짧게 실행되고 끝나는 것은 놓칠 수 있습니다. 관리자 권한(Windows)이나 `sudo`(Linux)가 없으면 자기 계정의 프로세스 정보만 보입니다.
 
 ## 설치
@@ -81,10 +92,11 @@ Windows PC와, 이 PC에서 SSH로 관리하는 Linux 서버들을 지켜보는 
    local
    host my-server lan      # ~/.ssh/config의 Host 별칭, 키 인증 접속
    host my-vps public      # 인터넷에 직접 열린 서버: 공인 IP 대입 시도는 '정보'로만 집계
+   host me@my-mac lan      # Mac도 같은 형식 (macOS는 자동 판별)
    ```
 4. `.private\security-watch.exe`를 더블클릭합니다. 자체 아이콘을 가진 창 하나로 열리고, 일반 프로그램처럼 작업표시줄에 고정할 수 있습니다. 창을 닫으면 프로그램과 `ssh`/PowerShell 보조 프로세스가 함께 종료되고, 실행 중에 다시 실행하면 기존 창이 앞으로 나옵니다.
 
-서버 요구 사항: 비밀번호 입력 없는 키 인증 SSH(`BatchMode`), 그리고 journal 읽기 권한(`adm` 또는 `systemd-journal` 그룹) 또는 비밀번호 없는 `sudo`. journal을 읽을 수 없으면 추측하지 않고 그 사실을 표시합니다. `sudo`가 없으면 다른 사용자의 연결은 프로세스 이름이 "권한 필요"로 나옵니다.
+서버 요구 사항: 비밀번호 입력 없는 키 인증 SSH(`BatchMode`), 그리고 journal 읽기 권한(`adm` 또는 `systemd-journal` 그룹) 또는 비밀번호 없는 `sudo`. journal을 읽을 수 없으면 추측하지 않고 그 사실을 표시합니다. `sudo`가 없으면 다른 사용자의 연결은 프로세스 이름이 "권한 필요"로 나옵니다. Mac은 키 인증 SSH(시스템 설정 > 일반 > 공유 > 원격 로그인)와 관리자 계정이면 됩니다.
 
 `security-watch.exe --once`는 텍스트 리포트를 한 번 출력하고 `.private\reports\`에 저장합니다(예약 작업용). `--demo`는 가짜 데이터로 창을 보여줍니다.
 
@@ -120,7 +132,7 @@ exe가 있는 폴더에 `security-watch.conf`가 있으면 그 폴더를 대신 
 
 - 대시보드는 네이티브 창입니다. 웹서버나 열린 포트가 없어서 다른 프로그램이 접근할 통로가 없습니다.
 - 자식 프로세스(`ssh`, PowerShell)는 kill-on-close Job Object 안에서 실행되므로, 프로그램이 강제 종료돼도 남지 않습니다.
-- 원격 스크립트는 로그와 시스템 상태를 읽기만 합니다. `src/probe_linux.sh`, `src/live_linux.sh`(Linux), `src/probe_windows.ps1`, `src/live_windows.ps1`(이 PC)에서 확인할 수 있습니다.
+- 원격 스크립트는 로그와 시스템 상태를 읽기만 합니다. `src/probe_linux.sh`, `src/live_linux.sh`(Linux), `src/probe_mac.sh`, `src/live_mac.sh`(Mac), `src/probe_windows.ps1`, `src/live_windows.ps1`(이 PC)에서 확인할 수 있습니다.
 - 외부로 나가는 통신은 AI 설명 하나뿐이며, 사용자가 버튼을 누르고 내용을 확인한 뒤에만 `api.anthropic.com`으로 HTTPS 요청을 보냅니다. 로그에서 나온 이름·경로는 확인 스크립트 본문에 끼워 넣지 않고 base64로만 넘겨, 스크립트 주입이 되지 않게 합니다.
 
 ## 라이선스
