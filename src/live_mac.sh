@@ -29,14 +29,15 @@ PREV=""
 while :; do
   NOW=$(date +%s)
   echo "CONNS $NOW" || break
-  # netstat -anv: local/remote as "addr.port", owning "process:pid" in field 11 (a name
+  # netstat -anvl (-l: without it long IPv6 addresses are cut off, which makes them
+  # unreadable): local/remote as "addr.port", owning "process:pid" in field 11 (a name
   # may contain spaces, so it runs up to the 8 fixed columns at the end). An established
   # socket is inbound only if a listener on its local port matches its address family
   # (tcp4/tcp6, or tcp46 for both), its address (or *), and its owner: an accepted socket
   # belongs to the listening program, or to what launchd started for a socket it holds.
   # A port number alone is not enough: an outbound IPv4 connection's random local port
   # can equal the port of an IPv6-only listener of another program.
-  netstat -anv -p tcp 2>/dev/null | awk -v T="$NOW" -v PRIV="$PRIV" '
+  netstat -anvl -p tcp 2>/dev/null | awk -v T="$NOW" -v PRIV="$PRIV" '
     $1 !~ /^tcp/ { next }
     { n = split($4, a, "."); lp = a[n]; la = substr($4, 1, length($4) - length(lp) - 1)
       n = split($5, b, "."); rp = b[n]; ra = substr($5, 1, length($5) - length(rp) - 1)

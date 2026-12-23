@@ -235,7 +235,7 @@ pub fn ip_of(addr: &str) -> String {
 fn first_ip(msg: &str) -> Option<String> {
     msg.split(|c: char| c.is_whitespace() || c == ',')
         .map(|t| t.trim_end_matches(':'))
-        .find(|t| t.parse::<std::net::IpAddr>().is_ok())
+        .find(|t| t.split('%').next().unwrap_or(t).parse::<std::net::IpAddr>().is_ok()) // "fe80::1%en0"
         .map(str::to_string)
 }
 
@@ -436,6 +436,22 @@ mod tests {
         assert_eq!(h.counters.get("ssh_fail_pub"), Some(&1));
         assert!(g.events.iter().any(|e| e.text.contains("sudo 비밀번호 실패 (me)")));
         assert!(g.events.iter().any(|e| e.level == Level::Alert && e.text.contains("화면 공유 로그인 실패 ← 203.0.113.8")));
+    }
+
+    #[test]
+    fn link_local_peers_are_not_public() {
+        let a = app();
+        let mut f = feed(false);
+        handle_line(&a, "h", &mut f, "CONNS 1");
+        handle_line(&a, "h", &mut f, "CONN tcp fe80::aaaa:bbbb:cccc:1%en0:22 fe80::1234:5678:9abc:def0:64135 sshd-session");
+        handle_line(&a, "h", &mut f, "CONN tcp [fe80::2]%eth0:22 [fe80::1]%eth0:4000 sshd");
+        handle_line(&a, "h", &mut f, "CONNS_END");
+        handle_line(&a, "h", &mut f, "EV - localhost sshd-session[1]: Invalid user x from fe80::1234:5678:9abc:def0%en0 port 5");
+        let g = a.lock();
+        assert_eq!(g.hosts[0].conns.len(), 2);
+        assert!(g.hosts[0].conns.iter().all(|c| !c.public));
+        assert_eq!(g.hosts[0].counters.get("conn_pub"), None);
+        assert_eq!(g.hosts[0].counters.get("ssh_fail"), Some(&1));
     }
 
     #[test]

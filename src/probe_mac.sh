@@ -56,9 +56,9 @@ for k in CriticalUpdateInstall ConfigDataInstall; do
 done
 D=$(launchctl getenv DYLD_INSERT_LIBRARIES 2>/dev/null); [ -n "$D" ] && echo "DYLDENV $D"
 
-# --- listening sockets (non-loopback). netstat -anv names the owning process for
+# --- listening sockets (non-loopback). netstat -anvl names the owning process for
 # every user without root; a name may contain spaces (joined with _) ---
-{ netstat -anv -p tcp 2>/dev/null; netstat -anv -p udp 2>/dev/null; } | awk '
+{ netstat -anvl -p tcp 2>/dev/null; netstat -anvl -p udp 2>/dev/null; } | awk '
   { proto = $1; sub(/[46]+$/, "", proto)
     if (proto == "tcp") { if ($6 != "LISTEN") next; s = 11 }
     else if (proto == "udp") { if ($5 != "*.*") next; s = 10 }

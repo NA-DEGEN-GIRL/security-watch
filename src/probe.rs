@@ -63,7 +63,8 @@ pub fn is_private_ip(ip: &str) -> bool {
         return v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
             || (o[0] == 100 && (64..=127).contains(&o[1]));
     }
-    if let Ok(v6) = ip.trim_matches(['[', ']']).split('%').next().unwrap_or("").parse::<std::net::Ipv6Addr>() {
+    // the scope may sit inside or outside the brackets: "[fe80::1%en0]", "[fe80::1]%eth0"
+    if let Ok(v6) = ip.split('%').next().unwrap_or("").trim_matches(['[', ']']).parse::<std::net::Ipv6Addr>() {
         let s = v6.segments()[0];
         return v6.is_loopback() || v6.is_unspecified() || (s & 0xffc0) == 0xfe80 || (s & 0xfe00) == 0xfc00;
     }
@@ -88,6 +89,9 @@ mod tests {
         assert!(is_private_ip("192.168.1.10"));
         assert!(is_private_ip("100.101.1.1"));
         assert!(is_private_ip("fe80::1%12"));
+        assert!(is_private_ip("fe80::1234:5678:9abc:def0%en0"));
+        assert!(is_private_ip("[fe80::1]%eth0"));
+        assert!(!is_private_ip("[2001:db8::1]"));
         assert!(!is_private_ip("203.0.113.5"));
         assert!(!is_private_ip("2001:db8::1"));
     }
