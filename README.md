@@ -97,9 +97,10 @@ for an item on this PC, without sending anything.
 - **Outbound connections (live):** a program seen talking to the internet for the first time
   (warning when it is unsigned or was modified after signing), and connections to ports
   commonly used by miners and backdoors. The first 24 hours per host are a learning period.
-- **Antivirus and system events (live):** Defender detections, protection being switched off,
+- **Antivirus and system events (live):** Defender detections and their outcome, protection being switched off,
   exclusion changes, blocked tamper attempts, newly installed services, cleared event logs
-- Defender detections in the scan window, tamper protection, signature age
+- Defender detections in the scan window (what was found and whether it was removed,
+  quarantined, blocked or not dealt with), tamper protection, signature age
 - Baseline: listening ports, local accounts, Administrators group, Run keys and Startup
   folder, non-Microsoft scheduled tasks, auto-start services, start points malware likes
   (Winlogon shell/userinit, IFEO debuggers, AppInit DLLs, LSA packages, BootExecute, logon

@@ -335,16 +335,34 @@ fn eval_windows(s: &Snapshot, since: u64, out: &mut Vec<Finding>) {
             }
         }
     }
-    let mut threats: Vec<String> = s
+    // "<count> <status> <name> | <path>"; what Defender has not dealt with comes first.
+    let mut threats: Vec<(bool, u64, String)> = s
         .all("THREAT")
         .map(|r| {
-            let (n, what) = r.rest.split_once(' ').unwrap_or(("1", &r.rest));
-            format!("{what}  ×{n}")
+            let mut p = r.rest.splitn(3, ' ');
+            let n = p.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+            let (status, settled) = crate::rules::threat_status(p.next().unwrap_or(""));
+            let (name, path) = p.next().unwrap_or("").split_once(" |").unwrap_or(("?", ""));
+            let times = if n > 1 { format!("  ×{n}") } else { String::new() };
+            (settled, n, format!("[{status}] {name} | {}{times}", crate::rules::threat_target(path.trim())))
         })
         .collect();
     if !threats.is_empty() {
-        threats.push("Windows 보안 > 바이러스 및 위협 방지 > 보호 기록에서 조치 결과를 확인하세요".into());
-        out.push(f(Level::Alert, "Microsoft Defender가 악성코드를 탐지했습니다", threats));
+        threats.sort_by_key(|t| t.0);
+        let total: u64 = threats.iter().map(|t| t.1).sum();
+        let open: u64 = threats.iter().filter(|t| !t.0).map(|t| t.1).sum();
+        let mut d: Vec<String> = threats.iter().take(8).map(|t| t.2.clone()).collect();
+        if threats.len() > 8 {
+            d.push(format!("… 외 {}종류", threats.len() - 8));
+        }
+        let title = if open > 0 {
+            d.push("Windows 보안 > 바이러스 및 위협 방지 > 보호 기록에서 조치 결과를 확인하세요".into());
+            format!("Microsoft Defender가 악성코드를 탐지했습니다 ({total}건, 조치 확인 필요 {open}건)")
+        } else {
+            d.push("Defender가 모두 조치했습니다. 직접 실행한 것이 아니면 어디서 왔는지 확인하세요".into());
+            format!("Microsoft Defender가 악성코드를 탐지했습니다 ({total}건, 모두 조치됨)")
+        };
+        out.push(f(Level::Alert, title, d));
     }
     let fw_off: Vec<String> =
         s.all("FIREWALL").filter(|r| r.rest.ends_with("False")).map(|r| r.fields()[0].to_string()).collect();
@@ -445,13 +463,18 @@ mod tests {
         eval_windows(&Snapshot::parse("DEFENDER realtime=True antivirus=True sigage=0 tamper=True\nEND"), 0, &mut out);
         assert!(out.is_empty());
         eval_windows(
-            &Snapshot::parse("DEFENDER realtime=True antivirus=True sigage=9 tamper=False\nTHREAT 3 Trojan:Win32/Example.A | file:_C:\\x\\a b.exe\nEND"),
+            &Snapshot::parse("DEFENDER realtime=True antivirus=True sigage=9 tamper=False\nTHREAT 3 4 Trojan:Win32/Example.A | file:_C:\\x\\a b.exe\nTHREAT 1 1 Trojan:Win32/Example.B | \nEND"),
             0,
             &mut out,
         );
         assert_eq!(out.iter().filter(|f| f.level == Level::Warn).count(), 2);
         let threat = out.iter().find(|f| f.level == Level::Alert).unwrap();
-        assert_eq!(threat.details[0], "Trojan:Win32/Example.A | file:_C:\\x\\a b.exe  ×3");
+        assert!(threat.text.contains("(4건, 조치 확인 필요 1건)"), "{}", threat.text);
+        assert_eq!(threat.details[0], "[조치 기록 없음] Trojan:Win32/Example.B | 대상 정보 없음");
+        assert_eq!(threat.details[1], "[제거됨] Trojan:Win32/Example.A | C:\\x\\a b.exe  ×3");
+        out.clear();
+        eval_windows(&Snapshot::parse("THREAT 1 3 Trojan:Win32/Example.A | file:_C:\\x\\a.exe\nEND"), 0, &mut out);
+        assert!(out.iter().any(|f| f.level == Level::Alert && f.text.contains("(1건, 모두 조치됨)")));
     }
 
     #[test]

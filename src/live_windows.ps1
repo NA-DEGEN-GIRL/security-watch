@@ -110,14 +110,27 @@ while ($true) {
                 if ($ip -and $ip -ne '-') { Out ("EV {0} LOGONFAIL {1}" -f (Ts $_.TimeCreated), $ip) }
             }
     }
-    # Antivirus: detections, protection switched off, configuration changes.
-    Get-WinEvent -FilterHashtable @{ LogName = $logs.def; Id = 1006, 1015, 1116, 5001, 5007, 5010, 5012, 5013; StartTime = $from } |
+    # Antivirus: detections and what was done about them, protection switched off,
+    # configuration changes. Defender often logs a detection twice, the second time without
+    # a path; that copy is skipped.
+    $det = @{}   # threat name -> time of the newest detection with a path
+    Get-WinEvent -FilterHashtable @{ LogName = $logs.def; Id = 1006, 1015, 1116, 1117, 1118, 1119, 5001, 5007, 5010, 5012, 5013; StartTime = $from } |
         Where-Object { $_.RecordId -gt $lastId.def } | Sort-Object RecordId | ForEach-Object {
             $lastId.def = $_.RecordId
             $d = Fields $_
             $et = Ts $_.TimeCreated
             $id = [int]$_.Id
-            if ($id -in 1006, 1015, 1116) { Rec 'X' $et @('DEFTHREAT', $id, $d['Threat Name'], $d['Path'], $d['Process Name']) }
+            if ($id -in 1006, 1015, 1116) {
+                $n = "$($d['Threat Name'])"
+                if ($d['Path']) { $det[$n] = $et }
+                if ($d['Path'] -or -not $det.ContainsKey($n) -or $et - $det[$n] -gt 2) { Rec 'X' $et @('DEFTHREAT', $id, $n, $d['Path'], $d['Process Name']) }
+            }
+            elseif ($id -in 1117, 1118, 1119) {
+                $code = [int]$d['Status Code']
+                if ($id -ne 1117 -and $code -lt 100) { $code = 199 }
+                elseif ($code -lt 100 -and [int]$d['Additional Actions ID'] -ne 0) { $code = 98 }
+                Rec 'X' $et @('DEFRESULT', $code, $d['Threat Name'], $d['Path'])
+            }
             elseif ($id -in 5001, 5010, 5012) { Rec 'X' $et @('DEFOFF', $id) }
             elseif ($id -eq 5007) { Rec 'X' $et @('DEFCFG', $(if ($d['New Value']) { $d['New Value'] } else { 'removed: ' + $d['Old Value'] })) }
             elseif ($id -eq 5013) { Rec 'X' $et @('DEFTAMPER', $d['Value']) }

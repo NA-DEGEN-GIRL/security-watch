@@ -159,12 +159,34 @@ if ($admin) {
 $mp = Get-MpComputerStatus
 if ($mp) { Out ("DEFENDER realtime={0} antivirus={1} sigage={2} tamper={3}" -f $mp.RealTimeProtectionEnabled, $mp.AntivirusEnabled, $mp.AntivirusSignatureAge, $mp.IsTamperProtected) }
 # what Defender found since $since (the live feed reports these as they happen)
-Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1006, 1015, 1116; StartTime = $since } | ForEach-Object {
-    $d = @{}
-    ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' }
-    if ($d['Threat Name']) { '{0} | {1}' -f $d['Threat Name'], ($d['Path'] -split '; ')[0] }
-} | Group-Object { ($_ -split ' \| ', 2)[0] } | ForEach-Object {
-    Out ("THREAT {0} {1}" -f $_.Count, (Cut $_.Group[0] 220))
-}
+# "THREAT <count> <status> <name> | <path>"; status is Defender's own threat status code
+# (1 detected, 2 cleaned, 3 quarantined, 4 removed, 5 allowed, 6 blocked, 100+ failed), plus
+# 98 = more action needed (such as a restart).
+$threats = [ordered]@{}   # detection id -> newest state
+Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1006, 1015, 1116, 1117, 1118, 1119; StartTime = $since } |
+    Sort-Object RecordId | ForEach-Object {
+        $d = @{}
+        ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' }
+        $key = if ($d['Detection ID']) { $d['Detection ID'] } else { "record $($_.RecordId)" }
+        if ($_.Id -in 1006, 1015, 1116) {
+            if ($d['Threat Name']) { $threats[$key] = @{ name = $d['Threat Name']; path = (Cut $d['Path'] 1100); time = $_.TimeCreated; status = 1 } }
+        } elseif ($threats.Contains($key)) {
+            $code = [int]$d['Status Code']
+            if ($_.Id -ne 1117 -and $code -lt 100) { $code = 199 }
+            elseif ($code -lt 100 -and [int]$d['Additional Actions ID'] -ne 0) { $code = 98 }
+            $threats[$key].status = $code
+        }
+    }
+# Defender often logs one detection twice, the second time without a path: count it once,
+# keeping the record that says what was found and the worse of the two results.
+$done = 2, 3, 4, 6
+$named = @($threats.Values | Where-Object { $_.path })
+$alone = @($threats.Values | Where-Object { -not $_.path } | Where-Object {
+    $e = $_
+    $twin = $named | Where-Object { -not $_.twin -and $_.name -eq $e.name -and [Math]::Abs(($_.time - $e.time).TotalSeconds) -le 2 } | Select-Object -First 1
+    if ($twin) { $twin.twin = $true; if ($e.status -notin $done -and $twin.status -in $done) { $twin.status = $e.status } }
+    -not $twin
+})
+$named + $alone | Group-Object { '{0} {1} | {2}' -f $_.status, $_.name, $_.path } | ForEach-Object { Out ("THREAT {0} {1}" -f $_.Count, $_.Name) }
 Get-NetFirewallProfile | ForEach-Object { Out ("FIREWALL {0} {1}" -f $_.Name, $_.Enabled) }
 Out "END"

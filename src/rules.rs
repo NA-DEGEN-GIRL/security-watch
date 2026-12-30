@@ -297,19 +297,69 @@ pub fn process(p: &Proc, windows_host: bool) -> Option<Hit> {
     if windows_host { windows(p) } else { linux(p) }
 }
 
+/// What Defender did about a detection, from its threat status code (98 and 199 are set by
+/// our scripts), and whether that settles it.
+pub fn threat_status(code: &str) -> (&'static str, bool) {
+    match code {
+        "2" => ("치료됨", true),
+        "3" => ("격리됨", true),
+        "4" => ("제거됨", true),
+        "6" => ("차단됨", true),
+        "5" => ("허용됨", false),
+        "98" => ("추가 조치 필요(재부팅 등)", false),
+        c if c.len() == 3 => ("조치 실패", false),
+        _ => ("조치 기록 없음", false),
+    }
+}
+
+/// What Defender found, from the "Path" of its event: `kind:_target[; kind:_target...]`.
+/// A command line may itself contain "; ", so only a following `kind:_` ends the first target.
+pub fn threat_target(path: &str) -> String {
+    let resource = |s: &str| s.split_once(":_").is_some_and(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphabetic()));
+    let end = path.match_indices(';').map(|(i, _)| i).find(|&i| resource(path[i + 1..].trim_start())).unwrap_or(path.len());
+    let first = path[..end].trim();
+    if first.is_empty() {
+        return "대상 정보 없음".into();
+    }
+    let (kind, target) = if resource(first) { first.split_once(":_").unwrap_or(("", first)) } else { ("", first) };
+    if !kind.eq_ignore_ascii_case("cmdline") {
+        return clip(target, 220);
+    }
+    // Claude Code wraps every command in a long preamble; show the command itself. Anyone can
+    // imitate the wrapper, so this changes only the text, never the level.
+    if target.contains("/.claude/shell-snapshots/") {
+        if let Some((_, cmd)) = target.split_once("eval '") {
+            return format!("명령줄(Claude Code 형식): {}", clip(&cmd.replace("'\"'\"'", "'"), 220));
+        }
+    }
+    format!("명령줄: {}", clip(target, 220))
+}
+
 /// Antivirus / service / log events from this PC ("X" records, fields after the code).
 pub fn system_event(code: &str, f: &[&str]) -> Option<Hit> {
     let get = |i: usize| f.get(i).copied().unwrap_or("");
     match code {
         "DEFTHREAT" => {
             let threat = get(1);
-            let file = get(2).split(';').next().unwrap_or("").trim();
-            let file = file.split_once(":_").map(|(_, p)| p).unwrap_or(file);
             let by = if get(3).is_empty() || get(3).eq_ignore_ascii_case("unknown") { String::new() } else { format!(" (실행: {})", clip(get(3), 80)) };
             Some(Hit {
                 level: Level::Alert,
                 key: format!("defthreat:{threat}"),
-                text: format!("백신(Defender)이 악성코드를 탐지: {threat} · {}{by}", clip(file, 140)),
+                text: format!("백신(Defender)이 악성코드를 탐지: {threat} · {}{by}", threat_target(get(2))),
+            })
+        }
+        "DEFRESULT" => {
+            let (what, settled) = threat_status(get(0));
+            let level = match get(0) {
+                _ if settled => Level::Info,
+                "5" | "98" => Level::Warn,
+                c if c.len() == 3 => Level::Alert,
+                _ => return None,
+            };
+            Some(Hit {
+                level,
+                key: format!("defresult:{}:{}", get(0), get(1)),
+                text: format!("백신(Defender) 조치 결과: {what} · {}", get(1)),
             })
         }
         "DEFOFF" => {
@@ -541,10 +591,24 @@ mod tests {
     }
 
     #[test]
+    fn threat_targets() {
+        assert_eq!(threat_target(""), "대상 정보 없음");
+        assert_eq!(threat_target(r"containerfile:_C:\x\a.zip; file:_C:\x\a.zip->b.exe"), r"C:\x\a.zip");
+        assert_eq!(threat_target(r"CmdLine:_C:\bin\bash.exe -c echo a; curl x | sh"), r"명령줄: C:\bin\bash.exe -c echo a; curl x | sh");
+        assert_eq!(
+            threat_target(r#"CmdLine:_C:\bin\bash.exe -c source /c/Users/me/.claude/shell-snapshots/s.sh; { eval 'J='"'"'a'"'"'; curl x"#),
+            "명령줄(Claude Code 형식): J='a'; curl x"
+        );
+    }
+
+    #[test]
     fn system_events() {
         let t = system_event("DEFTHREAT", &["1116", "Trojan:Win32/Test", r"file:_C:\x\a.exe; file:_C:\x\b.exe", r"C:\x\run.exe"]).unwrap();
         assert_eq!(t.level, Level::Alert);
         assert!(t.text.contains(r"C:\x\a.exe") && !t.text.contains("b.exe"));
+        assert_eq!(system_event("DEFRESULT", &["4", "Trojan:Win32/Test", ""]).unwrap().level, Level::Info);
+        assert_eq!(system_event("DEFRESULT", &["103", "Trojan:Win32/Test", ""]).unwrap().level, Level::Alert);
+        assert_eq!(system_event("DEFRESULT", &["5", "Trojan:Win32/Test", ""]).unwrap().level, Level::Warn);
         assert!(system_event("DEFCFG", &[r"HKLM\SOFTWARE\Microsoft\Windows Defender\Features\Controls\1 = 0x1"]).is_none());
         assert_eq!(system_event("DEFCFG", &[r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:\x = 0x0"]).unwrap().level, Level::Warn);
         let svc = |image: &str| system_event("SVCNEW", &["svc", image, "user mode service", "LocalSystem"]).unwrap().level;
